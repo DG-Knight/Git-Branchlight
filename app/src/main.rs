@@ -861,7 +861,7 @@ impl Desktop {
                                 .allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
                             icons::draw(ui, rect.center(), "person");
                             if response.on_hover_text("Configure commit author").clicked() {
-                                self.options = true;
+                                self.open_git_preferences();
                             }
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.summary)
@@ -877,7 +877,9 @@ impl Desktop {
                     }
                     ui.add_sized(
                         [ui.available_width(), 95.0],
-                        egui::TextEdit::multiline(&mut self.description).hint_text("Description"),
+                        egui::TextEdit::multiline(&mut self.description)
+                            .id_salt("commit-description")
+                            .hint_text("Description"),
                     );
                     if (self.author.is_empty() || self.email.is_empty())
                         && ui
@@ -978,6 +980,34 @@ impl Desktop {
                 } else {
                     self.overview(ui);
                 }
+            });
+    }
+    fn status_bar(&mut self, ctx: &egui::Context) {
+        if self
+            .completion
+            .as_ref()
+            .is_some_and(|(_, end)| Instant::now() >= *end)
+        {
+            self.completion = None;
+        }
+        // Keep the form anchored while background work starts and finishes.
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(24.0)
+            .show(ctx, |ui| {
+                let message = if self.error || self.pending.is_some() {
+                    self.notice.as_str()
+                } else if let Some((message, _)) = &self.completion {
+                    message
+                } else {
+                    "Ready"
+                };
+                let text = if self.error {
+                    RichText::new(message).color(ui.visuals().error_fg_color)
+                } else {
+                    RichText::new(message)
+                };
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(message);
             });
     }
     fn submit_commit(&mut self, ctx: &egui::Context) {
@@ -1164,26 +1194,7 @@ impl eframe::App for Desktop {
         if self.actions.open && self.actions.different_root(self.repo.as_ref()) {
             self.actions = Default::default();
         }
-        if self
-            .completion
-            .as_ref()
-            .is_some_and(|(_, end)| Instant::now() >= *end)
-        {
-            self.completion = None;
-        }
-        if self.error || self.pending.is_some() || self.completion.is_some() {
-            egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if self.error {
-                        ui.colored_label(Color32::from_rgb(190, 35, 45), &self.notice);
-                    } else if self.pending.is_none() && self.completion.is_some() {
-                        ui.label(&self.completion.as_ref().unwrap().0);
-                    } else {
-                        ui.label(&self.notice);
-                    }
-                });
-            });
-        }
+        self.status_bar(ctx);
         if self.graph.active && !self.repository_list {
             self.graph_panel(ctx);
             self.dialogs(ctx);

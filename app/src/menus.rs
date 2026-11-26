@@ -887,6 +887,7 @@ mod tests {
             |ctx| {
                 app.shortcuts(ctx);
                 app.top(ctx);
+                app.status_bar(ctx);
                 app.sidebar(ctx);
                 app.content(ctx);
             },
@@ -896,6 +897,75 @@ mod tests {
             text_shapes(&shape.shape, &mut texts);
         }
         texts
+    }
+    #[test]
+    fn bulk_stage_keeps_summary_under_pointer_during_paste() {
+        let ctx = egui::Context::default();
+        let root =
+            std::env::temp_dir().join(format!("branchlight-stage-focus-{}", std::process::id()));
+        let snapshot = |staged| Snapshot {
+            root: root.clone(),
+            branch: "main".into(),
+            branches: vec![],
+            truncated: false,
+            changes: (0..32)
+                .map(|i| repository::ChangedFile {
+                    path: format!("file-{i}.txt"),
+                    kind: "Added".into(),
+                    staged,
+                })
+                .collect(),
+        };
+        let mut app = Desktop {
+            repo: Some(snapshot(false)),
+            ..Default::default()
+        };
+        let pos = |rows: &[(String, egui::Pos2)], label: &str| {
+            rows.iter().find(|(s, _)| s == label).unwrap().1
+        };
+        frame(&ctx, &mut app, vec![]);
+        let initial = frame(&ctx, &mut app, vec![]);
+        let summary = pos(&initial, "Summary (required)");
+        let click = |app: &mut Desktop, point| {
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            pressed,
+                            button: egui::PointerButton::Primary,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        click(
+            &mut app,
+            pos(&initial, "32 changed files") + egui::vec2(3.0, 5.0),
+        );
+        assert!(app.active_selection.is_some() || !app.selection_queue.is_empty());
+        // Hold the stage reply until the user has clicked and pasted.
+        let (tx, rx) = mpsc::channel();
+        app.pending = Some(rx);
+        let busy = frame(&ctx, &mut app, vec![]);
+        assert_eq!(summary, pos(&busy, "Summary (required)"));
+        click(&mut app, summary + egui::vec2(5.0, 6.0));
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Paste("Publish Branchlight".into())],
+        );
+        tx.send(Ok(Reply::SelectionUpdated(snapshot(true))))
+            .unwrap();
+        app.selection_queue.clear();
+        app.poll(&ctx);
+        frame(&ctx, &mut app, vec![egui::Event::Text(" today".into())]);
+        assert_eq!(app.summary, "Publish Branchlight today");
+        assert!(app.description.is_empty());
     }
     #[test]
     fn every_top_menu_opens_with_expected_original_labels() {
